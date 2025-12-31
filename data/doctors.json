@@ -1,0 +1,87 @@
+{
+    "doctors": [
+        {
+            "id": "DR001",
+            "name": "Dr. Sarah Johnson",
+            "specialization": "Cardiology",
+            "email": "sarah.johnson@hospital.com",
+            "availability": {
+                "monday": [
+                    "09:00-12:00",
+                    "14:00-17:00"
+                ],
+                "tuesday": [
+                    "09:00-12:00",
+                    "14:00-17:00"
+                ],
+                "wednesday": [
+                    "09:00-12:00"
+                ],
+                "thursday": [
+                    "09:00-12:00",
+                    "14:00-17:00"
+                ],
+                "friday": [
+                    "09:00-12:00",
+                    "14:00-17:00"
+                ]
+            },
+            "consultation_duration": 30
+        },
+        {
+            "id": "DR002",
+            "name": "Dr. Michael Chen",
+            "specialization": "Orthopedics",
+            "email": "michael.chen@hospital.com",
+            "availability": {
+                "monday": [
+                    "10:00-13:00",
+                    "15:00-18:00"
+                ],
+                "tuesday": [
+                    "10:00-13:00"
+                ],
+                "wednesday": [
+                    "10:00-13:00",
+                    "15:00-18:00"
+                ],
+                "thursday": [
+                    "10:00-13:00",
+                    "15:00-18:00"
+                ],
+                "friday": [
+                    "10:00-13:00"
+                ]
+            },
+            "consultation_duration": 30
+        },
+        {
+            "id": "DR003",
+            "name": "Dr. Priya Sharma",
+            "specialization": "Pediatrics",
+            "email": "priya.sharma@hospital.com",
+            "availability": {
+                "monday": [
+                    "09:00-12:00",
+                    "14:00-16:00"
+                ],
+                "tuesday": [
+                    "09:00-12:00",
+                    "14:00-16:00"
+                ],
+                "wednesday": [
+                    "09:00-12:00",
+                    "14:00-16:00"
+                ],
+                "thursday": [
+                    "09:00-12:00"
+                ],
+                "friday": [
+                    "09:00-12:00",
+                    "14:00-16:00"
+                ]
+            },
+            "consultation_duration": 20
+        }
+    ]
+}
