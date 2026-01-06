@@ -11,44 +11,19 @@ from email.mime.multipart import MIMEMultipart
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
-from dotenv import load_dotenv
+from config import settings
+import logging
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 
-load_dotenv()
 logger = logging.getLogger(__name__)
 
-# Gmail API Setup
-SCOPES = ['https://www.googleapis.com/auth/gmail.send']
-SERVICE_ACCOUNT_FILE = os.getenv('GOOGLE_SERVICE_ACCOUNT_FILE', 'credentials.json')
-SENDER_EMAIL = os.getenv('HOSPITAL_EMAIL', 'noreply@hospital.com')
-
-def get_gmail_service():
-    """Initialize Gmail API service"""
-    try:
-        credentials = service_account.Credentials.from_service_account_file(
-            SERVICE_ACCOUNT_FILE, scopes=SCOPES
-        )
-        # If using service account with domain-wide delegation
-        delegated_credentials = credentials.with_subject(SENDER_EMAIL)
-        service = build('gmail', 'v1', credentials=delegated_credentials)
-        return service
-    except Exception as e:
-        logger.error(f"Error initializing Gmail service: {e}")
-        return None
-
-def create_email_message(to: str, subject: str, body: str) -> Dict:
-    """Create an email message"""
-    message = MIMEMultipart('alternative')
-    message['To'] = to
-    message['From'] = SENDER_EMAIL
-    message['Subject'] = subject
-    
-    # Create HTML version
-    html_part = MIMEText(body, 'html')
-    message.attach(html_part)
-    
-    # Encode the message
-    raw_message = base64.urlsafe_b64encode(message.as_bytes()).decode('utf-8')
-    return {'raw': raw_message}
+# SMTP Configuration
+SMTP_SERVER = "smtp.gmail.com"
+SMTP_PORT = 587
+SENDER_EMAIL = settings.HOSPITAL_EMAIL
+SENDER_PASSWORD = settings.EMAIL_PASSWORD # App Password for Gmail
 
 def send_confirmation_email(
     recipient_email: str,
@@ -63,37 +38,18 @@ def send_confirmation_email(
     recipient_type: str = "patient"  # "patient" or "doctor"
 ) -> Dict[str, Any]:
     """
-    Send appointment confirmation email to patient or doctor.
-    
-    Args:
-        recipient_email: Email address of recipient
-        recipient_name: Name of recipient
-        appointment_id: Appointment ID
-        doctor_name: Doctor's name
-        patient_name: Patient's name
-        specialization: Doctor's specialization
-        date: Appointment date
-        time: Appointment time
-        duration: Duration in minutes
-        recipient_type: Either "patient" or "doctor"
-    
-    Returns:
-        Dict with success status and message
+    Send appointment confirmation email using SMTP.
     """
+    if not SENDER_EMAIL or not SENDER_PASSWORD:
+        logger.error("SENDER_EMAIL or EMAIL_PASSWORD not found in environment")
+        return {
+            "success": False,
+            "message": "Email selection failed: EMAIL_PASSWORD missing in configuration.",
+            "email_id": None
+        }
+
     try:
-        service = get_gmail_service()
-        
-        if not service:
-            # Fallback: Log the email instead of sending
-            logger.warning(f"Gmail service not available. Logging email to {recipient_email}")
-            logger.info(f"Would send email to {recipient_email}: Appointment {appointment_id} confirmed")
-            return {
-                "success": True,
-                "message": f"Email notification prepared for {recipient_email} (Gmail API not configured)",
-                "email_id": None
-            }
-        
-        # Create email content based on recipient type
+        # Create email content
         if recipient_type == "patient":
             subject = f"Appointment Confirmation - {appointment_id}"
             body = f"""
@@ -119,7 +75,6 @@ def send_confirmation_email(
                         <ul>
                             <li>Please arrive 15 minutes before your scheduled time</li>
                             <li>Bring any relevant medical records or documents</li>
-                            <li>A calendar invite has been sent separately</li>
                         </ul>
                         
                         <p>If you need to reschedule or cancel, please contact us at least 24 hours in advance.</p>
@@ -150,48 +105,42 @@ def send_confirmation_email(
                             <p style="margin: 5px 0;"><strong>Duration:</strong> {duration} minutes</p>
                         </div>
                         
-                        <p>A calendar invite has been sent to your calendar.</p>
-                        
                         <p style="margin-top: 30px;">Best regards,<br>
                         <strong>Hospital Appointment System</strong></p>
                     </div>
                 </body>
             </html>
             """
+
+        # Prepare MIME message
+        message = MIMEMultipart("alternative")
+        message["Subject"] = subject
+        message["From"] = SENDER_EMAIL
+        message["To"] = recipient_email
+        message.attach(MIMEText(body, "html"))
+
+        # Send via SMTP
+        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
+            server.starttls()
+            server.login(SENDER_EMAIL, SENDER_PASSWORD)
+            server.sendmail(SENDER_EMAIL, recipient_email, message.as_string())
         
-        # Create and send email
-        message = create_email_message(recipient_email, subject, body)
-        
-        try:
-            sent_message = service.users().messages().send(
-                userId='me',
-                body=message
-            ).execute()
-            
-            email_id = sent_message.get('id')
-            logger.info(f"Email sent successfully: {email_id} to {recipient_email}")
-            
-            return {
-                "success": True,
-                "message": f"Confirmation email sent to {recipient_email}",
-                "email_id": email_id
-            }
-            
-        except HttpError as error:
-            logger.error(f"Error sending email: {error}")
-            return {
-                "success": False,
-                "message": f"Failed to send email: {str(error)}",
-                "email_id": None
-            }
-    
+        logger.info(f"Email sent successfully to {recipient_email}")
+        return {
+            "success": True,
+            "message": f"Confirmation email sent to {recipient_email}",
+            "email_id": f"SMTP_MSG_{datetime.now().timestamp()}"
+        }
+
     except Exception as e:
-        logger.error(f"Error in send_confirmation_email: {e}")
+        logger.error(f"Error sending email via SMTP: {e}")
         return {
             "success": False,
-            "message": f"Error sending email: {str(e)}",
+            "message": f"SMTP Error: {str(e)}",
             "email_id": None
         }
+
+from datetime import datetime
 
 def send_appointment_emails(
     patient_email: str,
@@ -239,6 +188,7 @@ def send_appointment_emails(
     )
     
     return {
+        "message": "Confirmation emails sent successfully to both patient and doctor." if patient_result["success"] and doctor_result["success"] else "There was an issue sending one or more confirmation emails.",
         "patient_email": patient_result,
         "doctor_email": doctor_result,
         "all_sent": patient_result["success"] and doctor_result["success"]

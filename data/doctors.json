@@ -4,7 +4,7 @@
             "id": "DR001",
             "name": "Dr. Sarah Johnson",
             "specialization": "Cardiology",
-            "email": "sarah.johnson@hospital.com",
+            "email": "asadintwala@gmail.com",
             "availability": {
                 "monday": [
                     "09:00-12:00",
@@ -32,7 +32,7 @@
             "id": "DR002",
             "name": "Dr. Michael Chen",
             "specialization": "Orthopedics",
-            "email": "michael.chen@hospital.com",
+            "email": "asadintwala@gmail.com",
             "availability": {
                 "monday": [
                     "10:00-13:00",
@@ -56,10 +56,38 @@
             "consultation_duration": 30
         },
         {
+            "id": "DR004",
+            "name": "Dr. Amit Shah",
+            "specialization": "Physician",
+            "email": "asadintwala@gmail.com",
+            "availability": {
+                "monday": [
+                    "09:00-13:00",
+                    "15:00-17:00"
+                ],
+                "tuesday": [
+                    "09:00-13:00",
+                    "15:00-17:00"
+                ],
+                "wednesday": [
+                    "09:00-13:00"
+                ],
+                "thursday": [
+                    "09:00-13:00",
+                    "15:00-17:00"
+                ],
+                "friday": [
+                    "09:00-13:00",
+                    "15:00-17:00"
+                ]
+            },
+            "consultation_duration": 28
+        },
+        {
             "id": "DR003",
             "name": "Dr. Priya Sharma",
             "specialization": "Pediatrics",
-            "email": "priya.sharma@hospital.com",
+            "email": "asadintwala@gmail.com",
             "availability": {
                 "monday": [
                     "09:00-12:00",

@@ -25,10 +25,12 @@ class Settings:
     # Gemini API Configuration
     GEMINI_API_KEY: str = os.getenv('GEMINI_API_KEY')
     GEMINI_MODEL: str = os.getenv('GEMINI_MODEL')
+    LLAMAPARSE_API_KEY: str = os.getenv('LLAMAPARSE_API_KEY')
     
     # Google Calendar & Gmail Configuration
     GOOGLE_SERVICE_ACCOUNT_FILE: str = os.getenv('GOOGLE_SERVICE_ACCOUNT_FILE')
     HOSPITAL_EMAIL: str = os.getenv('HOSPITAL_EMAIL')
+    EMAIL_PASSWORD: str = os.getenv('EMAIL_PASSWORD')
     
     # Qdrant Configuration
     QDRANT_HOST: str = os.getenv('QDRANT_HOST', 'localhost')

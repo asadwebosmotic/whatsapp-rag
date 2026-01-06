@@ -18,13 +18,32 @@ logger = logging.getLogger(__name__)
 
 # Google Calendar API Setup
 SCOPES = ['https://www.googleapis.com/auth/calendar']
-SERVICE_ACCOUNT_FILE = os.getenv('GOOGLE_SERVICE_ACCOUNT_FILE', 'credentials.json')
+SERVICE_ACCOUNT_FILE = os.getenv('GOOGLE_SERVICE_ACCOUNT_FILE')
 
 def get_calendar_service():
     """Initialize Google Calendar API service"""
     try:
+        service_account_path = SERVICE_ACCOUNT_FILE
+        
+        # Robust path checking
+        if not service_account_path or not os.path.exists(service_account_path):
+            fallback_paths = [
+                os.path.join(os.getcwd(), "data", "service_account_key.json"),
+                os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "service_account_key.json"),
+                "./data/service_account_key.json"
+            ]
+            for path in fallback_paths:
+                if os.path.exists(path):
+                    logger.info(f"Found service account file at fallback path: {path}")
+                    service_account_path = path
+                    break
+        
+        if not service_account_path or not os.path.exists(service_account_path):
+            logger.error(f"Google Service Account file not found. Path: {service_account_path}")
+            return None
+
         credentials = service_account.Credentials.from_service_account_file(
-            SERVICE_ACCOUNT_FILE, scopes=SCOPES
+            service_account_path, scopes=SCOPES
         )
         service = build('calendar', 'v3', credentials=credentials)
         return service
@@ -74,6 +93,10 @@ def book_appointment(
         service = get_calendar_service()
         calendar_event_id = None
         
+        # Get target calendar ID from env (default to primary)
+        calendar_id = os.getenv('GOOGLE_CALENDAR_ID', 'primary')
+        logger.info(f"Using Calendar ID: {calendar_id}")
+        
         if service:
             event = {
                 'summary': f'Appointment: {patient_name} with {doctor_name}',
@@ -94,31 +117,22 @@ Appointment Details:
                     'dateTime': end_datetime.isoformat(),
                     'timeZone': 'Asia/Kolkata',
                 },
-                'attendees': [
-                    {'email': patient_email},
-                    {'email': doctor_email},
-                ],
+                # Attendees removed to avoid 403 Forbidden (Service accounts can't invite without domain delegation)
+                # ConferenceData removed to avoid 400 Bad Request (Invalid type)
                 'reminders': {
                     'useDefault': False,
                     'overrides': [
                         {'method': 'email', 'minutes': 24 * 60},  # 1 day before
                         {'method': 'popup', 'minutes': 30},  # 30 minutes before
                     ],
-                },
-                'conferenceData': {
-                    'createRequest': {
-                        'requestId': appointment_id,
-                        'conferenceSolutionKey': {'type': 'hangoutsMeet'}
-                    }
                 }
             }
             
             try:
                 created_event = service.events().insert(
-                    calendarId='primary',
+                    calendarId=calendar_id,
                     body=event,
-                    sendUpdates='all',
-                    conferenceDataVersion=1
+                    sendUpdates='all'
                 ).execute()
                 
                 calendar_event_id = created_event.get('id')
@@ -128,32 +142,71 @@ Appointment Details:
                 logger.error(f"Error creating calendar event: {error}")
         
         # Store appointment in database (MongoDB)
-        from src.database import store_appointment
-        appointment_data = {
-            "appointment_id": appointment_id,
-            "patient_name": patient_name,
-            "patient_phone": patient_phone,
-            "patient_email": patient_email,
-            "doctor_id": doctor_id,
-            "doctor_name": doctor_name,
-            "doctor_email": doctor_email,
-            "specialization": specialization,
-            "date": date,
-            "time": time,
-            "duration": duration,
-            "status": "confirmed",
-            "calendar_event_id": calendar_event_id,
-            "created_at": datetime.utcnow().isoformat()
-        }
+        try:
+            from src.database import store_appointment
+            appointment_data = {
+                "appointment_id": appointment_id,
+                "patient_name": patient_name,
+                "patient_phone": patient_phone,
+                "patient_email": patient_email,
+                "doctor_id": doctor_id,
+                "doctor_name": doctor_name,
+                "doctor_email": doctor_email,
+                "specialization": specialization,
+                "date": date,
+                "time": time,
+                "duration": duration,
+                "status": "confirmed",
+                "calendar_event_id": calendar_event_id,
+                "created_at": datetime.utcnow().isoformat()
+            }
+            store_appointment(appointment_data)
+        except Exception as db_err:
+            logger.error(f"Error storing appointment in database: {db_err}")
+            # We continue even if DB fails, as the calendar event is already created
+            appointment_data = {
+                "appointment_id": appointment_id,
+                "patient_name": patient_name,
+                "patient_phone": patient_phone,
+                "patient_email": patient_email,
+                "doctor_id": doctor_id,
+                "doctor_name": doctor_name,
+                "doctor_email": doctor_email,
+                "specialization": specialization,
+                "date": date,
+                "time": time,
+                "duration": duration,
+                "status": "confirmed",
+                "calendar_event_id": calendar_event_id
+            }
         
-        store_appointment(appointment_data)
+        # Send confirmation emails automatically
+        from tools.email_tool import send_appointment_emails
+        try:
+            email_result = send_appointment_emails(
+                patient_email=patient_email,
+                patient_name=patient_name,
+                doctor_email=doctor_email,
+                doctor_name=doctor_name,
+                appointment_id=appointment_id,
+                specialization=specialization,
+                date=date,
+                time=time,
+                duration=duration
+            )
+            emails_sent = email_result.get("all_sent", False)
+            email_message = "\n\nConfirmation emails have been sent to both you and the doctor." if emails_sent else "\n\nNote: There was an issue sending confirmation emails, but your appointment is confirmed."
+        except Exception as e:
+            logger.error(f"Error sending emails after booking: {e}")
+            email_message = "\n\nNote: Appointment confirmed, but failed to send confirmation emails."
         
         return {
             "success": True,
             "appointment_id": appointment_id,
-            "message": f"✅ Appointment confirmed!\n\nDoctor: {doctor_name} ({specialization})\nDate: {date}\nTime: {time}\nDuration: {duration} minutes\n\nAppointment ID: {appointment_id}",
+            "message": f"✅ Appointment confirmed!\n\nDoctor: {doctor_name} ({specialization})\nDate: {date}\nTime: {time}\nDuration: {duration} minutes\n\nAppointment ID: {appointment_id}{email_message}",
             "appointment": appointment_data,
-            "calendar_event_id": calendar_event_id
+            "calendar_event_id": calendar_event_id,
+            "emails_sent": emails_sent if 'emails_sent' in locals() else False
         }
     
     except Exception as e:

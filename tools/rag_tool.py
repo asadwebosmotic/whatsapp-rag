@@ -34,7 +34,7 @@ except Exception as e:
 
 def search_hospital_documents(
     query: str,
-    top_k: int = 3,
+    top_k: int = 5,
     score_threshold: float = 0.7
 ) -> Dict[str, Any]:
     """

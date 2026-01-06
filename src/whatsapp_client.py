@@ -34,7 +34,9 @@ def _get_collection() -> Optional[Collection]:
         logger.warning("MongoDB not configured: MONGO_URI missing")
         return None
     try:
-        _mongo_client = MongoClient(MONGO_URI)
+        # Set timeout to 5s (default 30s) to avoid long blocking on webhook
+        # tlsAllowInvalidCertificates=True helps with some Windows/Network SSL handshake errors
+        _mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000, tlsAllowInvalidCertificates=True)
         _mongo_collection = _mongo_client[DATABASE_NAME][COLLECTION_NAME]
         return _mongo_collection
     except Exception as e:
@@ -111,8 +113,32 @@ def send_message_text(to_number: str, message: str) -> Dict[str, Any]:
     return result
 
 
+def store_outbound_message(to_number: str, message_body: str) -> None:
+    """Store bot's outbound message into MongoDB."""
+    collection = _get_collection()
+    if collection is None:
+        return
+    try:
+        import time
+        doc = {
+            "from": PHONE_NUMBER_ID, # Representing the bot
+            "to": to_number,
+            "timestamp": str(int(time.time())),
+            "type": "text",
+            "body": message_body,
+            "participant_numbers": [to_number, PHONE_NUMBER_ID]
+        }
+        collection.insert_one(doc)
+        logger.info("outbound.store(mongo) success to=%s", to_number)
+    except Exception as e:
+        logger.error("outbound.store(mongo) error=%s", str(e))
+
 def send_text_message(to_number: str, message: str) -> Dict[str, Any]:
-    return send_message_text(to_number, message)
+    """Send text message and store it in MongoDB."""
+    result = send_message_text(to_number, message)
+    # Store in DB after successful send
+    store_outbound_message(to_number, message)
+    return result
 
 
 def send_template_message(
@@ -275,26 +301,79 @@ def fetch_latest_messages(limit: int = 20) -> List[Dict[str, Any]]:
         return []
 
 
+# def fetch_messages_by_number(number: str, limit: int = 20) -> List[Dict[str, Any]]:
+#     """Fetch messages for a specific phone number from MongoDB. Newest first. If limit <= 0, return all."""
+#     collection = _get_collection()
+#     if collection is None:
+#         return []
+#     try:
+#         query = {"participant_numbers": number}
+#         logger.info("messages.fetch(mongo) query=%s", json.dumps(query))
+#         cursor = collection.find(query, sort=[("timestamp", -1)])
+#         if limit and limit > 0:
+#             cursor = cursor.limit(limit)
+#         results = [
+#             {k: v for k, v in doc.items() if k != "_id"}
+#             for doc in cursor
+#         ]
+#         try:
+#             logger.info("messages.fetch(mongo) success number=%s count=%s limit=%s results=%s", number, len(results), limit, json.dumps(results))
+#         except Exception:
+#             logger.info("messages.fetch(mongo) success number=%s count=%s limit=%s (results non-serializable)", number, len(results), limit)
+#         return results
+#     except Exception as e:
+#         logger.error("messages.fetch(mongo) error number=%s error=%s", number, str(e))
+#         return []
+
 def fetch_messages_by_number(number: str, limit: int = 20) -> List[Dict[str, Any]]:
-    """Fetch messages for a specific phone number from MongoDB. Newest first. If limit <= 0, return all."""
+    """
+    Fetch messages for a specific phone number from MongoDB.
+    Returns newest messages first.
+    """
     collection = _get_collection()
     if collection is None:
         return []
+
     try:
         query = {"participant_numbers": number}
-        logger.info("messages.fetch(mongo) query=%s", json.dumps(query))
-        cursor = collection.find(query, sort=[("timestamp", -1)])
+        logger.info("messages.fetch(mongo) query=%s limit=%s", json.dumps(query), limit)
+
+        cursor = collection.find(query).sort("timestamp", -1)
         if limit and limit > 0:
             cursor = cursor.limit(limit)
-        results = [
-            {k: v for k, v in doc.items() if k != "_id"}
-            for doc in cursor
-        ]
-        try:
-            logger.info("messages.fetch(mongo) success number=%s count=%s limit=%s results=%s", number, len(results), limit, json.dumps(results))
-        except Exception:
-            logger.info("messages.fetch(mongo) success number=%s count=%s limit=%s (results non-serializable)", number, len(results), limit)
+
+        results = list(cursor)
+
+        # 🔑 Remove MongoDB ObjectId to avoid JSON serialization issues
+        for doc in results:
+            doc.pop("_id", None)
+
+        logger.info(
+            "messages.fetch(mongo) success number=%s count=%s",
+            number,
+            len(results)
+        )
+
         return results
+
     except Exception as e:
-        logger.error("messages.fetch(mongo) error number=%s error=%s", number, str(e))
+        logger.error(
+            "messages.fetch(mongo) error number=%s error=%s",
+            number,
+            str(e),
+            exc_info=True
+        )
         return []
+def delete_messages_by_number(number: str) -> int:
+    """Delete all messages for a specific phone number from MongoDB."""
+    collection = _get_collection()
+    if collection is None:
+        return 0
+    try:
+        query = {"participant_numbers": number}
+        result = collection.delete_many(query)
+        logger.info("messages.delete(mongo) success number=%s deleted=%s", number, result.deleted_count)
+        return result.deleted_count
+    except Exception as e:
+        logger.error("messages.delete(mongo) error number=%s error=%s", number, str(e))
+        return 0

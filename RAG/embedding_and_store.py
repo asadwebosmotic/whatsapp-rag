@@ -65,4 +65,29 @@ def embed_and_store_pdf(chunks: List[dict], user_id: str = "anonymous") -> List[
     client.upsert(collection_name='whatsapp_bot', points=points)
     logger.info(f"📦 Stored {len(points)} chunks into Qdrant for user {user_id}.")
 
-    return points  # Useful for testing or future chaining (e.g. rerank preview
+    return points  # Useful for testing or future chaining (e.g. rerank preview)
+
+def delete_points_by_filename(filename: str) -> bool:
+    """
+    Delete all points in Qdrant collection that belong to a specific filename.
+    """
+    try:
+        # Normalize filename
+        basename = os.path.basename(filename)
+        
+        result = client.delete(
+            collection_name="whatsapp_bot",
+            points_selector=Filter(
+                must=[
+                    FieldCondition(
+                        key="source",
+                        match=MatchValue(value=basename)
+                    )
+                ]
+            )
+        )
+        logger.info(f"🗑️ Deleted document chunks for file: {basename}. Status: {result}")
+        return True
+    except Exception as e:
+        logger.error(f"❌ Error deleting document chunks from Qdrant: {e}")
+        return False

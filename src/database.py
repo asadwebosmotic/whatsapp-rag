@@ -37,7 +37,7 @@ def store_appointment(appointment_data: Dict[str, Any]) -> bool:
         bool: True if successful, False otherwise
     """
     try:
-        if not appointments_collection:
+        if appointments_collection is None:
             logger.error("Appointments collection not initialized")
             return False
         
@@ -46,6 +46,8 @@ def store_appointment(appointment_data: Dict[str, Any]) -> bool:
             appointment_data['created_at'] = datetime.utcnow().isoformat()
         
         result = appointments_collection.insert_one(appointment_data)
+        # Remove the generated _id to prevent JSON serialization issues in tool calling loops
+        appointment_data.pop("_id", None)
         logger.info(f"Appointment stored: {appointment_data['appointment_id']} (MongoDB ID: {result.inserted_id})")
         return True
     
@@ -64,7 +66,7 @@ def get_appointment_by_id(appointment_id: str) -> Optional[Dict[str, Any]]:
         Dict with appointment data or None if not found
     """
     try:
-        if not appointments_collection:
+        if appointments_collection is None:
             return None
         
         appointment = appointments_collection.find_one(
@@ -88,7 +90,7 @@ def get_appointments_by_patient(patient_phone: str) -> List[Dict[str, Any]]:
         List of appointment dictionaries
     """
     try:
-        if not appointments_collection:
+        if appointments_collection is None:
             return []
         
         appointments = list(appointments_collection.find(
@@ -114,7 +116,7 @@ def get_appointments_by_doctor(doctor_id: str, date: Optional[str] = None) -> Li
         List of appointment dictionaries
     """
     try:
-        if not appointments_collection:
+        if appointments_collection is None:
             return []
         
         query = {"doctor_id": doctor_id}
@@ -144,7 +146,7 @@ def update_appointment_status(appointment_id: str, new_status: str) -> bool:
         bool: True if successful, False otherwise
     """
     try:
-        if not appointments_collection:
+        if appointments_collection is None:
             return False
         
         result = appointments_collection.update_one(
@@ -167,3 +169,19 @@ def update_appointment_status(appointment_id: str, new_status: str) -> bool:
     except Exception as e:
         logger.error(f"Error updating appointment status: {e}")
         return False
+def delete_appointments_by_number(patient_phone: str) -> int:
+    """
+    Delete all appointments for a specific patient phone number.
+    Returns the number of deleted documents.
+    """
+    try:
+        if appointments_collection is None:
+            return 0
+        
+        result = appointments_collection.delete_many({"patient_phone": patient_phone})
+        logger.info(f"Deleted {result.deleted_count} appointments for: {patient_phone}")
+        return result.deleted_count
+    
+    except Exception as e:
+        logger.error(f"Error deleting appointments: {e}")
+        return 0

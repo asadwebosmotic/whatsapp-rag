@@ -24,38 +24,101 @@ def load_doctors_data() -> Dict[str, Any]:
 
 def check_doctor_availability(
     doctor_name: str,
-    date: str,  # Format: YYYY-MM-DD
-    time: str   # Format: HH:MM
+    date: Optional[str] = None,  # Format: YYYY-MM-DD
+    time: Optional[str] = None   # Format: HH:MM
 ) -> Dict[str, Any]:
     """
-    Check if a doctor is available at the specified date and time.
+    Find doctors and check their availability. 
+    Can search by Name (e.g. "Sarah"), Specialization (e.g. "Orthopedics"), or list all.
     
     Args:
-        doctor_name: Name of the doctor (e.g., "Dr. Sarah Johnson")
-        date: Date in YYYY-MM-DD format
-        time: Time in HH:MM format (24-hour)
+        doctor_name: Search query - can be Doctor's Name, Specialization, or "all".
+        date: Optional. Date in YYYY-MM-DD format.
+        time: Optional. Time in HH:MM format.
     
     Returns:
-        Dict with availability status, doctor details, and message
+        Dict with availability details or list of matching doctors.
     """
     try:
         doctors_data = load_doctors_data()
+        docs_list = doctors_data.get("doctors", [])
         
-        # Find the doctor
-        doctor = None
-        for doc in doctors_data.get("doctors", []):
-            if doc["name"].lower() == doctor_name.lower():
-                doctor = doc
-                break
+        # 1. Handle "list all" case
+        if doctor_name.lower() in ["all", "list", "anyone"]:
+            matches = docs_list
+        else:
+            # 2. Search by Name OR Specialization
+            matches = []
+            query = doctor_name.lower()
+            for doc in docs_list:
+                # Check name
+                if query in doc["name"].lower():
+                    matches.append(doc)
+                    continue # Avoid double adding
+                # Check specialization
+                if query in doc["specialization"].lower():
+                    matches.append(doc)
         
-        if not doctor:
+        # Handle search results
+        if not matches:
+             # Try stricter fuzzy search or just return failed
+            all_specs = set(d["specialization"] for d in docs_list)
             return {
                 "available": False,
-                "message": f"Doctor '{doctor_name}' not found in our system.",
+                "message": f"So sorry, I couldn't find any doctor matching '{doctor_name}'.\nWe have specialists in: {', '.join(all_specs)}.",
                 "doctor": None
             }
+            
+        # If multiple matches (e.g. searched "Orthopedics" and found 1, or searched "all")
+        # OR if we found matches but the user didn't ask for a specific date (just probing)
+        if len(matches) > 1 or (len(matches) == 1 and not date and query in matches[0]["specialization"].lower() and query not in matches[0]["name"].lower()):
+            # Return list of found doctors
+            found_list = []
+            for doc in matches:
+                found_list.append(f"• {doc['name']} ({doc['specialization']})")
+            
+            msg = f"Here are the doctors I found matching '{doctor_name}':\n" + "\n".join(found_list)
+            if len(matches) == 1:
+                msg += "\n\nWould you like to see the schedule for this doctor?"
+            else:
+                msg += "\n\nPlease let me know which one you'd like to check."
+                
+            return {
+                "available": True,
+                "message": msg,
+                "doctors_found": [d["name"] for d in matches]
+            }
+
+        # If exactly one match (likely a specific name search), proceed to Schedule Check
+        doctor = matches[0]
         
-        # Parse the date to get day of week
+        # From here, use existing logic for single doctor ...
+        doc_info = {
+            "id": doctor["id"],
+            "name": doctor["name"],
+            "specialization": doctor["specialization"],
+            "email": doctor["email"],
+            "consultation_duration": doctor["consultation_duration"]
+        }
+
+        # CASE 1: General Weekly Schedule (No date provided)
+        if not date:
+            availability = doctor.get("availability", {})
+            schedule_lines = []
+            for day, slots in availability.items():
+                if slots:
+                    formatted_slots = ", ".join(slots)
+                    schedule_lines.append(f"- *{day.capitalize()}*: {formatted_slots}")
+            
+            schedule_str = "\n".join(schedule_lines)
+            return {
+                "available": True, 
+                "message": f"🗓️ **{doctor['name']} ({doctor['specialization']}) General Schedule:**\n{schedule_str}\n\nPlease provide a specific date (YYYY-MM-DD) and time if you'd like to book.",
+                "doctor": doc_info,
+                "schedule": availability
+            }
+
+        # CASE 2 & 3: Date is provided
         try:
             date_obj = datetime.strptime(date, "%Y-%m-%d")
             day_name = date_obj.strftime("%A").lower()
@@ -63,32 +126,44 @@ def check_doctor_availability(
             return {
                 "available": False,
                 "message": f"Invalid date format: {date}. Please use YYYY-MM-DD format.",
-                "doctor": None
+                "doctor": doc_info
             }
-        
-        # Check if doctor works on that day
+
         availability = doctor.get("availability", {})
         day_slots = availability.get(day_name, [])
-        
+
         if not day_slots:
             return {
                 "available": False,
-                "message": f"Dr. {doctor['name']} is not available on {day_name.capitalize()}s.",
-                "doctor": {
-                    "name": doctor["name"],
-                    "specialization": doctor["specialization"],
-                    "id": doctor["id"]
-                }
+                "message": f"Dr. {doctor['name']} is not available on {day_name.capitalize()}s ({date}).",
+                "doctor": doc_info,
+                "is_work_day": False
             }
-        
-        # Check if the requested time falls within any available slot
+
+        # If only date provided (no time), return slots for that day
+        if not time:
+            return {
+                "available": True,
+                "message": f"✅ Dr. {doctor['name']} is available on {date} ({day_name.capitalize()}).\nAvailable Slots: {', '.join(day_slots)}\n\nPlease provide a specific time from these slots to book.",
+                "doctor": doc_info,
+                "slots": day_slots,
+                "day": day_name
+            }
+
+        # CASE 3: Specific Time Check
         try:
-            requested_time_obj = datetime.strptime(time, "%H:%M").time()
+            # Flexible time parsing
+            try:
+                # Try 24-hour format first (14:00)
+                requested_time_obj = datetime.strptime(time, "%H:%M").time()
+            except ValueError:
+                # Try 12-hour format (02:00 PM)
+                requested_time_obj = datetime.strptime(time, "%I:%M %p").time()
         except ValueError:
             return {
                 "available": False,
-                "message": f"Invalid time format: {time}. Please use HH:MM format (24-hour).",
-                "doctor": None
+                "message": f"Invalid time format: {time}. Please use HH:MM format.",
+                "doctor": doc_info
             }
         
         is_available = False
@@ -104,31 +179,20 @@ def check_doctor_availability(
         if is_available:
             return {
                 "available": True,
-                "message": f"✅ Dr. {doctor['name']} ({doctor['specialization']}) is available on {date} at {time}.",
-                "doctor": {
-                    "id": doctor["id"],
-                    "name": doctor["name"],
-                    "specialization": doctor["specialization"],
-                    "email": doctor["email"],
-                    "consultation_duration": doctor["consultation_duration"]
-                },
- "date": date,
+                "message": f"✅ Dr. {doctor['name']} is available on {date} at {time}.",
+                "doctor": doc_info,
+                "date": date,
                 "time": time,
                 "day": day_name.capitalize()
             }
         else:
-            available_slots_str = ", ".join(day_slots)
             return {
                 "available": False,
-                "message": f"❌ Dr. {doctor['name']} is not available at {time} on {day_name.capitalize()}s. Available slots: {available_slots_str}",
-                "doctor": {
-                    "name": doctor["name"],
-                    "specialization": doctor["specialization"],
-                    "id": doctor["id"]
-                },
-                "available_slots": day_slots
+                "message": f"❌ Dr. {doctor['name']} is working on {day_name}s, but not at {time}.\nAvailable slots: {', '.join(day_slots)}",
+                "doctor": doc_info,
+                "slots": day_slots
             }
-    
+
     except Exception as e:
         logger.error(f"Error checking availability: {e}")
         return {
@@ -138,9 +202,12 @@ def check_doctor_availability(
         }
 
 # Gemini Function Declaration
+# Note: In utils/chat.py, we pass the python function directly to Gemini SDK (google-genai).
+# The SDK inspects the signature and docstring.
+# We keep this dict here for reference or manual usage if needed, but it's not the primary source for the SDK.
 AVAILABILITY_FUNCTION_DECLARATION = {
     "name": "check_doctor_availability",
-    "description": "Check if a specific doctor is available on a given date and time. Use this when a user asks about doctor availability or wants to know if a doctor is free for an appointment.",
+    "description": "Check if a specific doctor is available. Can return general schedule, specific day slots, or verify a specific time.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -150,13 +217,13 @@ AVAILABILITY_FUNCTION_DECLARATION = {
             },
             "date": {
                 "type": "string",
-                "description": "Date in YYYY-MM-DD format"
+                "description": "Optional: Date in YYYY-MM-DD format. If omitted, returns general weekly schedule."
             },
             "time": {
                 "type": "string",
-                "description": "Time in HH:MM format using 24-hour notation (e.g., '10:00' for 10 AM, '14:30' for 2:30 PM)"
+                "description": "Optional: Time in HH:MM format. If omitted (but date provided), returns all slots for that day."
             }
         },
-        "required": ["doctor_name", "date", "time"]
+        "required": ["doctor_name"]
     }
 }
